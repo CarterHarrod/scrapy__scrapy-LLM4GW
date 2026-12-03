@@ -1,0 +1,183 @@
+name: Ubuntu
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+    - master
+    - '[0-9]+.[0-9]+'
+  pull_request:
+
+concurrency:
+  group: ${{github.workflow}}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Ubuntu Multi-Environment Tests
+    runs-on: ubuntu-latest
+    env:
+      UV_TOOL_BIN_DIR: ${{ runner.temp }}/uv-tool-bin
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python-version: "3.10"
+            toxenv: py310
+            coverage: false
+            pypy: false
+            minimum: false
+          - python-version: "3.11"
+            toxenv: py311
+            coverage: false
+            pypy: false
+            minimum: false
+          - python-version: "3.12"
+            toxenv: py312
+            coverage: false
+            pypy: false
+            minimum: false
+          - python-version: "3.13"
+            toxenv: py313
+            coverage: false
+            pypy: false
+            minimum: false
+          - python-version: "3.14"
+            toxenv: py314
+            coverage: true
+            pypy: false
+            minimum: false
+          - python-version: "3.14"
+            toxenv: py314-default-reactor
+            coverage: true
+            pypy: false
+            minimum: false
+          - python-version: "3.14"
+            toxenv: py314-no-reactor
+            coverage: true
+            pypy: false
+            minimum: false
+          - python-version: "3.14"
+            toxenv: py314-extra-dependencies
+            coverage: true
+            pypy: false
+            minimum: false
+          - python-version: "3.14"
+            toxenv: py314-no-reactor-with-extra-dependencies
+            coverage: true
+            pypy: false
+            minimum: false
+          - python-version: "3.14"
+            toxenv: py314-botocore
+            coverage: true
+            pypy: false
+            minimum: false
+          - python-version: pypy-3.11-v7.3.20
+            toxenv: pypy3
+            coverage: false
+            pypy: true
+            minimum: false
+          - python-version: pypy-3.11-v7.3.20
+            toxenv: pypy3-min
+            coverage: false
+            pypy: true
+            minimum: true
+          - python-version: pypy-3.11-v7.3.20
+            toxenv: pypy3-extra-dependencies
+            coverage: false
+            pypy: true
+            minimum: false
+          - python-version: "3.10.18"
+            toxenv: py310-min
+            coverage: true
+            pypy: false
+            minimum: true
+          - python-version: "3.10.18"
+            toxenv: py310-min-default-reactor
+            coverage: true
+            pypy: false
+            minimum: true
+          - python-version: "3.10.18"
+            toxenv: py310-min-no-reactor
+            coverage: true
+            pypy: false
+            minimum: true
+          - python-version: "3.10.18"
+            toxenv: py310-min-extra-dependencies
+            coverage: true
+            pypy: false
+            minimum: true
+          - python-version: "3.10.18"
+            toxenv: py310-min-botocore
+            coverage: true
+            pypy: false
+            minimum: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install system dependencies
+        if: ${{ matrix.pypy || matrix.minimum }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxml2-dev libxslt1-dev
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          enable-cache: true
+          tool-bin-dir: ${{ runner.temp }}/uv-tool-bin
+          cache-dependency-glob: |
+            **/requirements*.txt
+            **/tox.ini
+            **/pyproject.toml
+
+      - name: Add uv tools to PATH
+        run: echo "$UV_TOOL_BIN_DIR" >> "$GITHUB_PATH"
+
+      - name: Install tox with uv integration
+        env:
+          UV_PYTHON_DOWNLOADS: never
+          UV_PYTHON_PREFERENCE: only-system
+        run: uv tool install tox --with tox-uv
+
+      - name: Install mitmproxy
+        run: uv tool install --python 3.12 mitmproxy
+
+      - name: Run tests
+        env:
+          UV_PYTHON_DOWNLOADS: never
+          UV_PYTHON_PREFERENCE: only-system
+          PIP_CONSTRAINT: ${{ github.workspace }}/tests/constraints.txt
+          UV_CONSTRAINT: ${{ github.workspace }}/tests/constraints.txt
+        run: |
+          tox -e ${{ matrix.toxenv }} \
+            --override testenv.constrain_package_deps=true \
+            -- -n auto --junitxml=junit.xml ${{ matrix.coverage && '--cov=scrapy --cov-report=xml' || '--no-cov' }}
+
+      - name: Upload coverage to Codecov
+        if: ${{ matrix.coverage && success() }}
+        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.xml
+          flags: ${{ matrix.toxenv }}
+          name: ${{ matrix.toxenv }}
+          fail_ci_if_error: true
+
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/test-results-action@0fa95f0e1eeaafde2c782583b36b28ad0d8c77d3
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: junit.xml
+          flags: ${{ matrix.toxenv }}
+          name: ${{ matrix.toxenv }}
+          fail_ci_if_error: true

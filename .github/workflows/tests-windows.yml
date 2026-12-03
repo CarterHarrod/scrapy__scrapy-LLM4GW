@@ -1,0 +1,94 @@
+name: Windows
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+    - master
+    - '[0-9]+.[0-9]+'
+  pull_request:
+
+concurrency:
+  group: ${{github.workflow}}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests (${{ matrix.python-version }}, ${{ matrix.toxenv }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python-version: "3.10"
+            toxenv: py310
+            coverage: false
+          - python-version: "3.11"
+            toxenv: py311
+            coverage: false
+          - python-version: "3.12"
+            toxenv: py312
+            coverage: false
+          - python-version: "3.13"
+            toxenv: py313
+            coverage: false
+          - python-version: "3.14"
+            toxenv: py314
+            coverage: true
+          - python-version: "3.14"
+            toxenv: py314-default-reactor
+            coverage: false
+          - python-version: "3.14"
+            toxenv: py314-no-reactor
+            coverage: false
+          - python-version: "3.14"
+            toxenv: py314-extra-deps
+            coverage: false
+          - python-version: "3.10.19"
+            toxenv: py310-min
+            coverage: false
+          - python-version: "3.10.19"
+            toxenv: py310-min-extra
+            coverage: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Install mitmproxy
+        run: uv tool install mitmproxy
+        env:
+          UV_PYTHON_PREFERENCE: system
+      - name: Run tests
+        run: >
+          uvx --with tox-uv tox
+          -e ${{ matrix.toxenv }}
+          --override testenv.constrain_package_deps=true
+          --
+          ${{ matrix.coverage && '--cov=scrapy --cov-report=xml' || '--no-cov' }}
+          --junitxml=junit.xml
+          -n auto
+        env:
+          UV_PYTHON_PREFERENCE: only-system
+          PIP_CONSTRAINT: ${{ github.workspace }}/tests/constraints.txt
+          UV_CONSTRAINT: ${{ github.workspace }}/tests/constraints.txt
+      - name: Upload coverage to Codecov
+        if: ${{ matrix.coverage && success() }}
+        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v6.0.2
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.xml
+          name: windows-${{ matrix.python-version }}-${{ matrix.toxenv }}
+          fail_ci_if_error: true
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v6.0.2
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: junit.xml
+          report_type: test_results
+          name: windows-${{ matrix.python-version }}-${{ matrix.toxenv }}
+          fail_ci_if_error: true

@@ -1,0 +1,102 @@
+name: macOS
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+    - master
+    - '[0-9]+.[0-9]+'
+  pull_request:
+
+concurrency:
+  group: ${{github.workflow}}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: macOS Python ${{ matrix.python-version }} (${{ matrix.toxenv }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - python-version: '3.10'
+          toxenv: py
+          coverage: false
+        - python-version: '3.11'
+          toxenv: py
+          coverage: false
+        - python-version: '3.12'
+          toxenv: py
+          coverage: false
+        - python-version: '3.13'
+          toxenv: py
+          coverage: false
+        - python-version: '3.14'
+          toxenv: py
+          coverage: true
+        - python-version: '3.14'
+          toxenv: no-reactor
+          coverage: false
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Set up uv
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+      with:
+        version: latest
+        enable-cache: true
+
+    - name: Install mitmproxy
+      run: |
+        uv tool install mitmproxy --python ">=3.12"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      env:
+        UV_PYTHON_PREFERENCE: system
+
+    - name: Run tests
+      run: |
+        uvx --python "${{ matrix.python-version }}" --with tox-uv tox \
+          --override testenv.constrain_package_deps=true \
+          -e ${{ matrix.toxenv }} -- \
+          -n auto \
+          ${{ matrix.coverage && '--cov=scrapy --cov-report=xml' || '--no-cov' }} \
+          --junitxml=junit.xml
+      env:
+        UV_PYTHON_DOWNLOADS: never
+        UV_PYTHON_PREFERENCE: system
+        PIP_CONSTRAINT: ${{ github.workspace }}/.github/workflows/constraints.txt
+        UV_CONSTRAINT: ${{ github.workspace }}/.github/workflows/constraints.txt
+
+    - name: Upload coverage to Codecov
+      if: ${{ matrix.coverage && success() }}
+      uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f
+      with:
+        token: ${{ secrets.CODECOV_TOKEN }}
+        files: coverage.xml
+        flags: macos
+        name: macos-py${{ matrix.python-version }}-${{ matrix.toxenv }}
+        fail_ci_if_error: true
+        verbose: true
+
+    - name: Upload test results to Codecov
+      if: ${{ !cancelled() }}
+      uses: codecov/test-results-action@0fa95f0e1eeaafde2c782583b36b28ad0d8c77d3
+      with:
+        token: ${{ secrets.CODECOV_TOKEN }}
+        files: junit.xml
+        flags: macos
+        name: macos-py${{ matrix.python-version }}-${{ matrix.toxenv }}
+        fail_ci_if_error: true
+        verbose: true
